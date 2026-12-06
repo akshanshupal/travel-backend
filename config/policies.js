@@ -88,6 +88,24 @@ module.exports.policies = {
   EnquiryController: {
     create: true
   },
+  PhotographyClientController: {
+    '*': ['isAuthenticated']
+  },
+  PhotographyEstimateController: {
+    '*': ['isAuthenticated']
+  },
+  PhotographyBookingController: {
+    '*': ['isAuthenticated']
+  },
+  PhotographyPaymentController: {
+    '*': ['isAuthenticated']
+  },
+  PhotographyDeliverableController: {
+    '*': ['isAuthenticated']
+  },
+  PhotographyCrewController: {
+    '*': ['isAuthenticated']
+  },
   DialController: {
     '*': ['isAuthenticated']
   },

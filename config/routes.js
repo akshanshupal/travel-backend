@@ -383,9 +383,13 @@ module.exports.routes = {
   'PUT /api/photography-client/:id': 'PhotographyClientController.updateOne',
   'POST /api/photography-estimate': 'PhotographyEstimateController.create',
   'GET /api/photography-estimate': 'PhotographyEstimateController.find',
+  'POST /api/photography-estimate/send-mail/:id': 'PhotographyEstimateController.sendEstimateMail',
   'GET /api/photography-estimate/:id': 'PhotographyEstimateController.findOne',
   'PUT /api/photography-estimate/:id': 'PhotographyEstimateController.updateOne',
   'POST /api/photography-booking/convert/:id': 'PhotographyBookingController.convertEstimate',
+  'GET /api/photography-booking/timetable': 'PhotographyBookingController.timetable',
+  'POST /api/photography-booking/send-bookingMail/:id': 'PhotographyBookingController.sendBookingMail',
+  'POST /api/photography-booking/send-crewMail/:id': 'PhotographyBookingController.sendCrewAssignmentMail',
   'POST /api/photography-booking': 'PhotographyBookingController.create',
   'GET /api/photography-booking': 'PhotographyBookingController.find',
   'GET /api/photography-booking/:id': 'PhotographyBookingController.findOne',
@@ -401,6 +405,10 @@ module.exports.routes = {
   'GET /api/photography-deliverable/:id': 'PhotographyDeliverableController.findOne',
   'PUT /api/photography-deliverable/:id': 'PhotographyDeliverableController.updateOne',
   'DELETE /api/photography-deliverable/:id': 'PhotographyDeliverableController.deleteOne',
+  'POST /api/photography-crew': 'PhotographyCrewController.create',
+  'GET /api/photography-crew': 'PhotographyCrewController.find',
+  'GET /api/photography-crew/:id': 'PhotographyCrewController.findOne',
+  'PUT /api/photography-crew/:id': 'PhotographyCrewController.updateOne',
 
   /***************************************************************************
   *                                                                          *

@@ -27,6 +27,14 @@ module.exports = {
             type: "json",
             defaultsTo: [],
         },
+        gst: {
+            type: "number",
+            defaultsTo: 0,
+        },
+        showBreakup: {
+            type: "boolean",
+            defaultsTo: true,
+        },
         grandTotal: {
             type: "number",
             defaultsTo: 0,

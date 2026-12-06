@@ -26,7 +26,11 @@ module.exports = {
         event: {
             type: "json",
             defaultsTo: [],
-        },  
+        },
+        amount: {
+            type: "number",
+            defaultsTo: 0,
+        },
         gst: {
             type: "number",
             defaultsTo: 0,
