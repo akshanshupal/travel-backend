@@ -42,6 +42,9 @@ const createTokenPaymentForBooking = async (ctx, booking, paymentStore = null) =
         paymentDate: new Date(),
         remarks: "Token amount at booking creation",
         receiptNo,
+        // Token money is received from the client, so it is a credit.
+        paymentTo: "paymentToCompany",
+        paymentType: "Cr",
     };
     // Map the token payment to the selected payment mode, when one was chosen.
     if (store) payment.paymentStore = store;

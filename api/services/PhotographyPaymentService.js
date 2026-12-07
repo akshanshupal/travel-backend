@@ -126,6 +126,13 @@ module.exports = {
             payload.paymentDate = payload.paymentDate ? new Date(payload.paymentDate) : new Date();
             payload.remarks = String(payload.remarks || "");
 
+            // Ledger direction: credits are client money in, debits are service money out.
+            // Default to a credit so existing callers keep working unchanged.
+            const paymentTo = payload.paymentTo === "paymentForService" ? "paymentForService" : "paymentToCompany";
+            payload.paymentTo = paymentTo;
+            payload.paymentType = paymentTo === "paymentForService" ? "Dr" : "Cr";
+            const isCredit = payload.paymentType === "Cr";
+
             if (!payload.photographyBooking) return reject({ statusCode: 400, error: { message: "Booking is required!" } });
             if (!payload.company) return reject({ statusCode: 400, error: { message: "Company is required!" } });
             if (!payload.amount || payload.amount <= 0) return reject({ statusCode: 400, error: { message: "Amount should be greater than 0" } });
@@ -133,7 +140,9 @@ module.exports = {
             try {
                 const booking = await PhotographyBooking.findOne({ id: payload.photographyBooking, isDeleted: { "!=": true } });
                 if (!booking) return reject({ statusCode: 404, error: { message: "Booking not found" } });
-                if (toNumber(payload.amount) > toNumber(booking.pendingAmount)) {
+                // Only client payments are capped by what is still owed; a debit is an
+                // outgoing expense and does not reduce the booking balance.
+                if (isCredit && toNumber(payload.amount) > toNumber(booking.pendingAmount)) {
                     return reject({ statusCode: 400, error: { message: "Payment amount cannot be greater than pending amount" } });
                 }
                 if (payload.paymentStore) {
@@ -156,7 +165,8 @@ module.exports = {
                 payload.receiptNo = payload.receiptNo || `${prefix}PH${String(receiptSeq).padStart(6, "0")}`;
 
                 const created = await PhotographyPayment.create(payload).fetch();
-                await updateBookingPending(booking.id, created.amount);
+                // Only money received from the client reduces what is still owed.
+                if (isCredit) await updateBookingPending(booking.id, created.amount);
                 return resolve({ data: created });
             } catch (error) {
                 return reject({ statusCode: 500, error });
@@ -174,6 +184,55 @@ module.exports = {
                 if (!record) return reject({ statusCode: 404, error: { message: "Payment not found" } });
                 const [merged] = await enrichPayments([record]);
                 return resolve({ data: merged });
+            } catch (error) {
+                return reject({ statusCode: 500, error });
+            }
+        });
+    },
+
+    /**
+     * Per-booking ledger + profit.
+     *
+     * Credits are client receipts, debits are service payouts, and profit is Cr − Dr —
+     * the same convention the travel booking payments use.
+     */
+    profitSummary: function (ctx, filter = {}) {
+        return new Promise(async (resolve, reject) => {
+            const where = { isDeleted: { "!=": true } };
+            const company = normalizePk(ctx?.session?.activeCompany?.id || ctx?.session?.activeCompany?._id);
+            if (company) where.company = company;
+            if (filter.photographyBooking) where.photographyBooking = normalizePk(filter.photographyBooking);
+
+            try {
+                const records = await PhotographyPayment.find({ where });
+                const byBooking = new Map();
+                for (const record of records) {
+                    const bookingId = normalizePk(record.photographyBooking);
+                    if (!bookingId) continue;
+                    const entry = byBooking.get(bookingId) || { bookingId, credit: 0, debit: 0, creditCount: 0, debitCount: 0 };
+                    // Legacy rows predate paymentType; treat them as client credits.
+                    if (record.paymentType === "Dr") {
+                        entry.debit += toNumber(record.amount);
+                        entry.debitCount += 1;
+                    } else {
+                        entry.credit += toNumber(record.amount);
+                        entry.creditCount += 1;
+                    }
+                    byBooking.set(bookingId, entry);
+                }
+                const data = [...byBooking.values()].map((entry) => ({
+                    ...entry,
+                    profit: entry.credit - entry.debit,
+                }));
+                const summary = data.reduce(
+                    (acc, entry) => ({
+                        AllCrPayment: acc.AllCrPayment + entry.credit,
+                        AllDrPayment: acc.AllDrPayment + entry.debit,
+                        AllProfit: acc.AllProfit + entry.profit,
+                    }),
+                    { AllCrPayment: 0, AllDrPayment: 0, AllProfit: 0 },
+                );
+                return resolve({ data, summary });
             } catch (error) {
                 return reject({ statusCode: 500, error });
             }

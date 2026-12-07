@@ -71,6 +71,16 @@ module.exports = {
         }
     },
 
+    /** Per-booking credits, debits and profit. */
+    profitSummary: async function (req, res) {
+        try {
+            const record = await PhotographyPaymentService.profitSummary(req, req.query || {});
+            return res.json(record);
+        } catch (error) {
+            return res.status(error?.statusCode || 500).send(error?.error || error);
+        }
+    },
+
     sendReceiptMail: async function (req, res) {
         if (!req.params.id) return res.badRequest("ID is missing");
         try {
