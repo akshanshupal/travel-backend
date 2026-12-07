@@ -70,4 +70,14 @@ module.exports = {
             return res.status(error?.statusCode || 500).send(error?.error || error);
         }
     },
+
+    sendReceiptMail: async function (req, res) {
+        if (!req.params.id) return res.badRequest("ID is missing");
+        try {
+            const record = await PhotographyPaymentService.sendReceiptMail(req, req.params.id, req.body);
+            return res.json(record.data);
+        } catch (error) {
+            return res.status(error?.statusCode || 500).send(error?.error || error);
+        }
+    },
 };

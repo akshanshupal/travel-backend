@@ -34,6 +34,22 @@ module.exports = {
             type: "string",
             allowNull: true,
         },
+        aadhaarDoc: {
+            type: "string",
+            allowNull: true,
+        },
+        panDoc: {
+            type: "string",
+            allowNull: true,
+        },
+        voterIdDoc: {
+            type: "string",
+            allowNull: true,
+        },
+        drivingLicenseDoc: {
+            type: "string",
+            allowNull: true,
+        },
         company: {
             model: "company",
         },

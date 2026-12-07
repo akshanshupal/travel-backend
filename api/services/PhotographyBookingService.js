@@ -94,33 +94,56 @@ const normalizeItems = (items = []) => {
     });
 };
 
+const normalizeEventId = (event, index) => {
+    const existing = String(event?.id || event?.eventId || "").trim();
+    if (existing && /^[a-f0-9]{24}$/i.test(existing)) return existing;
+    return "";
+};
+
+const normalizeHead = (head) => {
+    const source = head && typeof head === "object" ? head : {};
+    const crew = normalizePk(source.crew || source.crewId);
+    if (!crew) return null;
+    return {
+        crew,
+        callTime: String(source.callTime || "").trim(),
+        notes: String(source.notes || "").trim(),
+    };
+};
+
 const normalizeEvents = (events = []) => {
     if (!Array.isArray(events)) return [];
-    return events.map((event) => ({
-        title: String(event?.title || ""),
-        deliverables: Array.isArray(event?.deliverables)
-            ? event.deliverables.map((entry) => String(entry || "")).filter(Boolean)
-            : Array.isArray(event?.dileverables)
-              ? event.dileverables.map((entry) => String(entry || "")).filter(Boolean)
-              : event?.deliverables
-                ? [String(event.deliverables)]
-                : event?.dileverables
-                  ? [String(event.dileverables)]
-                  : [],
-        eventDate: event?.eventDate ? String(event.eventDate) : event?.date ? String(event.date) : "",
-        startTime: event?.startTime ? String(event.startTime) : "",
-        timing: event?.startTime ? String(event.startTime) : event?.timing ? String(event.timing) : event?.time ? String(event.time) : "",
-        durationHours: toNumber(event?.durationHours),
-        durationMinutes: toNumber(event?.durationMinutes),
-        duration: toNumber(event?.duration),
-        durationType: String(event?.durationType || ""),
-        requirements: normalizeRequirements(event?.requirements),
-        assignments: normalizeAssignments(event?.assignments),
-    }));
+    return events.map((event, index) => {
+        const id = normalizeEventId(event, index);
+        return {
+            ...(id ? { id } : {}),
+            title: String(event?.title || ""),
+            deliverables: Array.isArray(event?.deliverables)
+                ? event.deliverables.map((entry) => String(entry || "")).filter(Boolean)
+                : Array.isArray(event?.dileverables)
+                  ? event.dileverables.map((entry) => String(entry || "")).filter(Boolean)
+                  : event?.deliverables
+                    ? [String(event.deliverables)]
+                    : event?.dileverables
+                      ? [String(event.dileverables)]
+                      : [],
+            eventDate: event?.eventDate ? String(event.eventDate) : event?.date ? String(event.date) : "",
+            startTime: event?.startTime ? String(event.startTime) : "",
+            timing: event?.startTime ? String(event.startTime) : event?.timing ? String(event.timing) : event?.time ? String(event.time) : "",
+            durationHours: toNumber(event?.durationHours),
+            durationMinutes: toNumber(event?.durationMinutes),
+            duration: toNumber(event?.duration),
+            durationType: String(event?.durationType || ""),
+            requirements: normalizeRequirements(event?.requirements),
+            assignments: normalizeAssignments(event?.assignments),
+            head: normalizeHead(event?.head),
+        };
+    });
 };
 
 const itemsToEvents = (items = []) => {
     return normalizeItems(items).map((item) => ({
+        id: new (require("mongodb").ObjectId)().toString(),
         title: String(item?.mainEventName || ""),
         deliverables: Array.isArray(item?.deliverables) ? item.deliverables : [],
         eventDate: item?.eventDate ? String(item.eventDate) : "",
@@ -132,6 +155,7 @@ const itemsToEvents = (items = []) => {
         durationType: String(item?.durationType || ""),
         requirements: normalizeRequirements(item?.requirements),
         assignments: [],
+        head: null,
     }));
 };
 
@@ -149,6 +173,19 @@ const eventsToItems = (events = []) => {
     }));
 };
 
+const reconcileHeadWithAssignments = (events = []) =>
+    events.map((event) => {
+        if (!event.head) return event;
+        const assignedIds = new Set(event.assignments.map((assignment) => assignment.crew));
+        return assignedIds.has(event.head.crew) ? event : { ...event, head: null };
+    });
+
+const withEventIds = (events = []) =>
+    events.map((event) => {
+        const id = normalizeEventId(event);
+        return id ? { ...event, id } : { ...event, id: new (require("mongodb").ObjectId)().toString() };
+    });
+
 const enrichBookings = async (records = []) => {
     const clientIds = [...new Set(records.map((item) => normalizePk(item.client)).filter(Boolean))];
     const agentIds = [...new Set(records.map((item) => normalizePk(item.agent)).filter(Boolean))];
@@ -156,9 +193,10 @@ const enrichBookings = async (records = []) => {
     const crewIds = [
         ...new Set(
             records.flatMap((record) =>
-                (Array.isArray(record.event) ? record.event : []).flatMap((event) =>
-                    (Array.isArray(event?.assignments) ? event.assignments : []).map((assignment) => normalizePk(assignment?.crew)),
-                ),
+                (Array.isArray(record.event) ? record.event : []).flatMap((event) => [
+                    ...(Array.isArray(event?.assignments) ? event.assignments : []).map((assignment) => normalizePk(assignment?.crew)),
+                    normalizePk(event?.head?.crew),
+                ]),
             ),
         ),
     ].filter(Boolean);
@@ -194,8 +232,14 @@ const enrichBookings = async (records = []) => {
         client: clientMap[normalizePk(record.client)] || record.client,
         agent: agentMap[normalizePk(record.agent)] || record.agent,
         estimate: estimateMap[normalizePk(record.estimate)] || record.estimate,
-        event: normalizeEvents(record.event).map((event) => ({
+        event: withEventIds(normalizeEvents(record.event)).map((event) => ({
             ...event,
+            head: event.head
+                ? {
+                      ...event.head,
+                      crew: crewMap[event.head.crew] || { id: event.head.crew },
+                  }
+                : null,
             assignments: event.assignments.map((assignment) => ({
                 ...assignment,
                 crew: crewMap[assignment.crew] || { id: assignment.crew },
@@ -248,7 +292,7 @@ module.exports = {
             payload.agent = normalizePk(payload.agent);
             payload.estimate = normalizePk(payload.estimate);
             payload.company = normalizePk(payload.company || ctx?.session?.activeCompany?.id || ctx?.session?.activeCompany?._id);
-            payload.event = normalizeEvents(payload.event);
+            payload.event = reconcileHeadWithAssignments(withEventIds(normalizeEvents(payload.event)));
             const payloadItems = normalizeItems(payload.items);
             if (!payload.event.length && payloadItems.length) payload.event = itemsToEvents(payloadItems);
             delete payload.items;
@@ -370,9 +414,9 @@ module.exports = {
             if (payload.estimate) payload.estimate = normalizePk(payload.estimate);
             if (payload.company) payload.company = normalizePk(payload.company);
             const updateItems = normalizeItems(payload.items);
-            const updateEvents = normalizeEvents(payload.event);
+            const updateEvents = withEventIds(normalizeEvents(payload.event));
             if (!updateEvents.length && updateItems.length) payload.event = itemsToEvents(updateItems);
-            if (updateEvents.length) payload.event = updateEvents;
+            if (updateEvents.length) payload.event = reconcileHeadWithAssignments(updateEvents);
             delete payload.items;
             if (payload.hasOwnProperty("amount")) payload.amount = toNumber(payload.amount);
             if (payload.hasOwnProperty("gst")) payload.gst = toNumber(payload.gst);
@@ -438,7 +482,11 @@ module.exports = {
                             eventDate: String(event.eventDate || ""),
                             dateKey: dateKey(eventDate),
                             timing: String(event.timing || ""),
+                            startTime: String(event.startTime || ""),
+                            durationHours: toNumber(event.durationHours),
+                            durationMinutes: toNumber(event.durationMinutes),
                             requirements: event.requirements || {},
+                            head: event.head && typeof event.head.crew === "object" ? { id: normalizePk(event.head.crew.id), name: String(event.head.crew.name || "") } : null,
                         };
 
                         const assignments = Array.isArray(event.assignments) ? event.assignments : [];
@@ -518,72 +566,92 @@ module.exports = {
                 const email = String(bodyData.email || booking.client?.email || "").trim();
                 if (!email) return reject({ statusCode: 400, error: { message: "Email is required" } });
 
-                const [mailerData] = await MailerService.find(ctx, { emailFunction: "sendPhotographyBookingMail", status: true });
-                if (!mailerData) {
+
+                const L = PhotographyMailLayoutService;
+                const escapeHtml = L.escapeHtml;
+                const escapeHtmlCrew = L.escapeHtml;
+                const company = L.resolveCompany(ctx, await L.loadCompanyConfig(ctx));
+                const events = Array.isArray(booking.event) ? booking.event : [];
+                const totalAmount = toNumber(booking.totalAmount);
+                const paidAmount = Math.max(totalAmount - toNumber(booking.pendingAmount), 0);
+
+                const eventRows = events.map((event) => {
+                    const crewLine = (Array.isArray(event.assignments) ? event.assignments : [])
+                        .map((assignment) => `${escapeHtmlCrew(assignment.crew?.name)} <span style="color:#6b7280;">(${escapeHtmlCrew(assignment.role)})</span>`)
+                        .join(", ");
+                    const headLine = event.head?.crew?.name
+                        ? `<div style="font-size:12px;color:#111827;font-weight:600;">${escapeHtmlCrew(event.head.crew.name)}</div><div style="font-size:11px;color:#6b7280;">Event Head</div>`
+                        : '<span style="color:#9ca3af;">Not assigned</span>';
+                    return [
+                        `<strong>${escapeHtmlCrew(event.title)}</strong>${event.head?.callTime ? `<div style="font-size:11px;color:#6b7280;margin-top:2px;">Head call time ${escapeHtmlCrew(event.head.callTime)}</div>` : ""}`,
+                        `${L.formatDate(event.eventDate)}<div style="font-size:11px;color:#6b7280;margin-top:2px;">${L.durationLabel(event.durationHours, event.durationMinutes)}</div>`,
+                        L.formatTiming(event),
+                        `<div style="font-size:12px;line-height:17px;color:#374151;">${(Array.isArray(event.deliverables) ? event.deliverables : []).map((entry) => escapeHtmlCrew(entry)).join("<br/>") || "-"}</div>`,
+                        `<div style="font-size:12px;line-height:17px;">${crewLine || "-"}</div>`,
+                        headLine,
+                    ];
+                });
+
+                const subject = String(bodyData.subject || `${booking.bookingNumber} | Photography Booking Confirmation`);
+                const html = L.mailShell({
+                    company,
+                    title: "Booking Confirmation",
+                    kicker: "Photography Services",
+                    preheader: `Booking ${booking.bookingNumber} confirmed for ${booking.client?.name || "you"}.`,
+                    body: `
+                        ${L.paragraph(`Dear ${booking.client?.name || "Customer"},`)}
+                        ${L.paragraph("Thank you for choosing us. Your photography booking is confirmed — the schedule, crew and payment summary are below.")}
+                        ${L.infoGrid([
+                            ["Booking No.", escapeHtmlCrew(booking.bookingNumber)],
+                            ["Booking Date", L.formatDate(booking.createdAt)],
+                            ["Client", escapeHtmlCrew(booking.client?.name || "-")],
+                            ["Contact", escapeHtmlCrew(booking.client?.phone || booking.client?.whatsappNumber || "-")],
+                            ["Events", String(events.length)],
+                            ["Event Head", events.length ? escapeHtmlCrew(events.filter((event) => event.head?.crew?.name).map((event) => event.head.crew.name).filter((v, i, a) => a.indexOf(v) === i).join(", ") || "-") : "-"],
+                        ])}
+                        ${L.sectionTitle("Event Schedule", "Date, timing and the crew assigned to each event.")}
+                        ${L.dataTable(
+                            [
+                                { label: "Event" },
+                                { label: "Date" },
+                                { label: "Timing" },
+                                { label: "Deliverables" },
+                                { label: "Crew" },
+                                { label: "Event Head" },
+                            ],
+                            eventRows,
+                            "No events scheduled",
+                        )}
+                        ${L.sectionTitle("Payment Summary")}
+                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+                            <tr>
+                                <td style="padding:0;">
+                                    ${L.totalsTable([
+                                        ["Base Amount", L.INR(booking.amount)],
+                                        ["GST", L.INR(booking.gst)],
+                                        ["Total Amount", L.INR(totalAmount), true],
+                                    ])}
+                                </td>
+                                <td width="40%" style="padding:0;vertical-align:top;">
+                                    ${L.totalsTable([
+                                        ["Amount Paid", L.INR(paidAmount)],
+                                        ["Balance Due", L.INR(booking.pendingAmount), toNumber(booking.pendingAmount) > 0],
+                                    ])}
+                                </td>
+                            </tr>
+                        </table>
+                        ${toNumber(booking.pendingAmount) > 0 ? `<div style="display:inline-block;padding:8px 14px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;font-size:12px;color:#9a3412;font-weight:600;">Balance of ${L.INR(booking.pendingAmount)} is due</div>` : `<div style="display:inline-block;padding:8px 14px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:12px;color:#065f46;font-weight:600;">Fully paid — thank you!</div>`}
+                        <div style="margin-top:24px;padding-top:16px;border-top:1px solid #e5e7eb;">
+                            ${L.paragraph("For any queries or changes to the schedule, just reply to this e-mail.", { muted: true })}
+                            ${L.paragraph(`Warm regards,<br/><strong>${escapeHtml(company.name)}</strong> team`, { muted: true })}
+                        </div>
+                    `,
+                });
+
+                const [mailerData] = bodyData.showPreview === true || bodyData.showPreview === "true" ? [null] : await MailerService.find(ctx, { emailFunction: "sendPhotographyBookingMail", status: true });
+                if (!bodyData.showPreview && !mailerData) {
                     return reject({ statusCode: 400, error: { message: "sendPhotographyBookingMail mailer not configured. Add it in Settings -> Mailer." } });
                 }
-
-                const formatDate = (value) => {
-                    if (!value) return "N/A";
-                    const date = new Date(value);
-                    if (Number.isNaN(date.getTime())) return String(value);
-                    return `${String(date.getDate()).padStart(2, "0")}-${date.toLocaleString("en-US", { month: "short" })}-${date.getFullYear()}`;
-                };
-                const escapeHtml = (value) =>
-                    String(value || "")
-                        .replace(/&/g, "&amp;")
-                        .replace(/</g, "&lt;")
-                        .replace(/>/g, "&gt;");
-
-                const eventRows = (Array.isArray(booking.event) ? booking.event : [])
-                    .map((event) => {
-                        const deliverables = (Array.isArray(event.deliverables) ? event.deliverables : [])
-                            .map((entry) => escapeHtml(entry))
-                            .join(", ");
-                        const requirements = event.requirements || {};
-                        const reqSummary = CREW_ROLES.filter((role) => toNumber(requirements[role]) > 0)
-                            .map((role) => `${role}: ${toNumber(requirements[role])}`)
-                            .join(", ");
-                        return `<tr>
-                            <td style="padding:8px;border:1px solid #ddd;">${escapeHtml(event.title)}</td>
-                            <td style="padding:8px;border:1px solid #ddd;">${escapeHtml(formatDate(event.eventDate))}</td>
-                            <td style="padding:8px;border:1px solid #ddd;">${escapeHtml(event.timing || "-")}</td>
-                            <td style="padding:8px;border:1px solid #ddd;">${deliverables || "-"}</td>
-                            <td style="padding:8px;border:1px solid #ddd;">${reqSummary || "-"}</td>
-                        </tr>`;
-                    })
-                    .join("");
-
-                const subject = String(bodyData.subject || `Photography Booking Confirmation - ${booking.bookingNumber}`);
-                const html = `
-                    <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;">
-                        <p>Dear ${escapeHtml(booking.client?.name || "Customer")},</p>
-                        <p>Thank you for confirming your photography booking with us. Here are your booking details:</p>
-                        <table style="border-collapse:collapse;width:100%;margin:12px 0;">
-                            <tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">Booking Number</td><td style="padding:6px 10px;border:1px solid #ddd;">${escapeHtml(booking.bookingNumber)}</td></tr>
-                            <tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">Booking Date</td><td style="padding:6px 10px;border:1px solid #ddd;">${escapeHtml(formatDate(booking.createdAt))}</td></tr>
-                            <tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">Base Amount</td><td style="padding:6px 10px;border:1px solid #ddd;">&#8377;${toNumber(booking.amount).toFixed(2)}</td></tr>
-                            <tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">GST</td><td style="padding:6px 10px;border:1px solid #ddd;">&#8377;${toNumber(booking.gst).toFixed(2)}</td></tr>
-                            <tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">Total Amount</td><td style="padding:6px 10px;border:1px solid #ddd;">&#8377;${toNumber(booking.totalAmount).toFixed(2)}</td></tr>
-                            <tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">Token Paid</td><td style="padding:6px 10px;border:1px solid #ddd;">&#8377;${toNumber(booking.tokenAmount).toFixed(2)}</td></tr>
-                            <tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">Pending</td><td style="padding:6px 10px;border:1px solid #ddd;">&#8377;${toNumber(booking.pendingAmount).toFixed(2)}</td></tr>
-                        </table>
-                        <table style="border-collapse:collapse;width:100%;margin:12px 0;">
-                            <thead>
-                                <tr style="background:#f2f2f2;">
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Event</th>
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Date</th>
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Timing</th>
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Deliverables</th>
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Requirements</th>
-                                </tr>
-                            </thead>
-                            <tbody>${eventRows || '<tr><td colspan="5" style="padding:8px;border:1px solid #ddd;">No events</td></tr>'}</tbody>
-                        </table>
-                        <p>For any queries, feel free to reach out.</p>
-                        <p>Warm regards,<br/>Team</p>
-                    </div>`;
-
                 if (bodyData.showPreview === true || bodyData.showPreview === "true") {
                     return resolve({ data: { preview: true, subject, html, email } });
                 }
@@ -635,22 +703,11 @@ module.exports = {
                 const email = String(bodyData.email || crewRecord.email || "").trim();
                 if (!email) return reject({ statusCode: 400, error: { message: "Crew email is missing" } });
 
-                const [mailerData] = await MailerService.find(ctx, { emailFunction: "sendPhotographyCrewMail", status: true });
-                if (!mailerData) {
-                    return reject({ statusCode: 400, error: { message: "sendPhotographyCrewMail mailer not configured. Add it in Settings -> Mailer." } });
-                }
 
-                const formatDate = (value) => {
-                    if (!value) return "N/A";
-                    const date = new Date(value);
-                    if (Number.isNaN(date.getTime())) return String(value);
-                    return `${String(date.getDate()).padStart(2, "0")}-${date.toLocaleString("en-US", { month: "short" })}-${date.getFullYear()}`;
-                };
-                const escapeHtml = (value) =>
-                    String(value || "")
-                        .replace(/&/g, "&amp;")
-                        .replace(/</g, "&lt;")
-                        .replace(/>/g, "&gt;");
+                const L = PhotographyMailLayoutService;
+                const escapeHtml = L.escapeHtml;
+                const escapeHtmlCrew = L.escapeHtml;
+                const company = L.resolveCompany(ctx, await L.loadCompanyConfig(ctx));
 
                 const assignments = [];
                 for (const event of Array.isArray(booking.event) ? booking.event : []) {
@@ -660,40 +717,99 @@ module.exports = {
                         assignments.push({ event, assignment });
                     }
                 }
-                if (!assignments.length) {
+                const isEventHead = (Array.isArray(booking.event) ? booking.event : []).some((event) => normalizePk(event?.head?.crew?.id || event?.head?.crew) === crewId);
+                if (!assignments.length && !isEventHead) {
                     return reject({ statusCode: 400, error: { message: "This crew member has no assignments on this booking" } });
                 }
 
-                const eventRows = assignments
-                    .map(({ event, assignment }) => `<tr>
-                        <td style="padding:8px;border:1px solid #ddd;">${escapeHtml(event.title)}</td>
-                        <td style="padding:8px;border:1px solid #ddd;">${escapeHtml(formatDate(event.eventDate))}</td>
-                        <td style="padding:8px;border:1px solid #ddd;">${escapeHtml(assignment.callTime || event.timing || "-")}</td>
-                        <td style="padding:8px;border:1px solid #ddd;">${escapeHtml(assignment.role)}</td>
-                    </tr>`)
-                    .join("");
+                const inventoryByEvent = new Map();
+                try {
+                    const kit = await PhotographyInventoryAssignment.find({
+                        where: { booking: booking.id, headCrew: crewId, status: "assigned", isDeleted: { "!=": true } },
+                    }).populate("item");
+                    for (const row of kit) {
+                        const key = String(row.eventId || "");
+                        if (!inventoryByEvent.has(key)) inventoryByEvent.set(key, []);
+                        inventoryByEvent.get(key).push(`${escapeHtml(row.item?.name || "Item")}${toNumber(row.assignedQty) > 1 ? ` <span style="color:#6b7280;">x${toNumber(row.assignedQty)}</span>` : ""}`);
+                    }
+                } catch (kitError) {
+                    sails.log.warn("Photography crew mail: inventory lookup failed", kitError);
+                }
+
+                const eventsSeen = new Set();
+                const scheduleRows = [];
+                for (const { event, assignment } of assignments) {
+                    const eventId = String(event.id || event.title || "");
+                    const head = normalizePk(event.head?.crew?.id || event.head?.crew) === crewId;
+                    const already = eventsSeen.has(eventId);
+                    eventsSeen.add(eventId);
+                    const kitLines = inventoryByEvent.get(eventId) || [];
+                    scheduleRows.push([
+                        `<strong>${escapeHtmlCrew(event.title)}</strong>${head ? ` <span style="display:inline-block;padding:1px 6px;border-radius:999px;background:#eef2ff;color:#4338ca;font-size:10px;font-weight:700;text-transform:uppercase;">Event Head</span>` : ""}`,
+                        L.formatDate(event.eventDate),
+                        L.formatTiming(event),
+                        escapeHtmlCrew(assignment.callTime || event.head?.callTime || "-"),
+                        `<span style="text-transform:capitalize;">${escapeHtmlCrew(assignment.role)}</span>`,
+                    ]);
+                    if (head && !already) {
+                        const otherCrew = (event.assignments || []).filter((other) => normalizePk(other.crew?.id || other.crew) !== crewId);
+                        scheduleRows.push([
+                            `<div style="font-size:12px;color:#374151;"><strong>Kit to carry:</strong> ${kitLines.length ? kitLines.join(", ") : '<span style="color:#9ca3af;">No inventory assigned yet</span>'}</div>${otherCrew.length ? `<div style="font-size:11px;color:#6b7280;margin-top:3px;">Team: ${otherCrew.map((other) => `${escapeHtmlCrew(other.crew?.name || "")} (${escapeHtmlCrew(other.role)})`).join(", ")}</div>` : ""}`,
+                            "",
+                            "",
+                            "",
+                            "",
+                        ]);
+                    }
+                }
 
                 const subject = String(bodyData.subject || `Photography Assignment - ${booking.bookingNumber}`);
-                const html = `
-                    <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;">
-                        <p>Hi ${escapeHtml(crewRecord.name)},</p>
-                        <p>You have been assigned to the following events:</p>
-                        <table style="border-collapse:collapse;width:100%;margin:12px 0;">
-                            <thead>
-                                <tr style="background:#f2f2f2;">
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Event</th>
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Date</th>
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Call Time</th>
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Role</th>
-                                </tr>
-                            </thead>
-                            <tbody>${eventRows}</tbody>
-                        </table>
-                        <p><b>Booking:</b> ${escapeHtml(booking.bookingNumber)} &nbsp; <b>Client:</b> ${escapeHtml(booking.client?.name || "")}</p>
-                        <p>Please arrive 15 minutes before the call time. Contact the office for any questions.</p>
-                        <p>Thanks,<br/>Team</p>
-                    </div>`;
+                const html = L.mailShell({
+                    company,
+                    title: "Crew Assignment",
+                    kicker: "Shoot Schedule",
+                    preheader: `Your assignment for booking ${booking.bookingNumber}.`,
+                    body: `
+                        ${L.paragraph(`Hi ${crewRecord.name},`)}
+                        ${L.paragraph(`You are assigned to the photography booking below. Please arrive 15 minutes before your call time and keep this mail handy for venue details.`)}
+                        ${L.infoGrid([
+                            ["Booking No.", escapeHtmlCrew(booking.bookingNumber)],
+                            ["Client", escapeHtmlCrew(booking.client?.name || "-")],
+                            ["Client Contact", escapeHtmlCrew(booking.client?.phone || booking.client?.whatsappNumber || "-")],
+                            ["Your Role", `<span style="text-transform:capitalize;">${[...new Set(assignments.map(({ assignment }) => assignment.role).filter(Boolean))].map(escapeHtmlCrew).join(", ") || "-"}</span>`],
+                        ])}
+                        ${L.sectionTitle("Your Schedule", "Events you are assigned to. Call time is when you must report.")}
+                        ${L.dataTable(
+                            [
+                                { label: "Event" },
+                                { label: "Date" },
+                                { label: "Timing" },
+                                { label: "Call Time" },
+                                { label: "Role" },
+                            ],
+                            scheduleRows,
+                            "No events assigned",
+                        )}
+                        ${isEventHead ? `<div style="margin:16px 0;padding:14px 16px;border-radius:10px;background:#eef2ff;border:1px solid #c7d2fe;font-size:13px;line-height:19px;color:#1e1b4b;"><strong>You are the Event Head.</strong> You are responsible for the crew and the inventory kit listed above. Collect all assigned items and hand them back after the event.</div>` : ""}
+                        ${L.sectionTitle("Deliverables", "What the client expects from this booking.")}
+                        ${L.dataTable(
+                            [{ label: "Event" }, { label: "Deliverables" }],
+                            (Array.isArray(booking.event) ? booking.event : [])
+                                .filter((event) => (event.assignments || []).some((other) => normalizePk(other.crew?.id || other.crew) === crewId))
+                                .map((event) => [escapeHtmlCrew(event.title), (event.deliverables || []).map(escapeHtmlCrew).join("<br/>") || "-"]),
+                            "No deliverables listed",
+                        )}
+                        <div style="margin-top:24px;padding-top:16px;border-top:1px solid #e5e7eb;">
+                            ${L.paragraph("Questions about the assignment? Reply to this e-mail or contact the office.", { muted: true })}
+                            ${L.paragraph(`Thanks,<br/><strong>${escapeHtml(company.name)}</strong> team`, { muted: true })}
+                        </div>
+                    `,
+                });
 
+                const [crewMailerData] = bodyData.showPreview === true || bodyData.showPreview === "true" ? [null] : await MailerService.find(ctx, { emailFunction: "sendPhotographyCrewMail", status: true });
+                if (!bodyData.showPreview && !crewMailerData) {
+                    return reject({ statusCode: 400, error: { message: "sendPhotographyCrewMail mailer not configured. Add it in Settings -> Mailer." } });
+                }
                 if (bodyData.showPreview === true || bodyData.showPreview === "true") {
                     return resolve({ data: { preview: true, subject, html, email } });
                 }
@@ -702,9 +818,9 @@ module.exports = {
                     email,
                     subject,
                     html,
-                    host: mailerData.host,
-                    user: mailerData.email,
-                    password: mailerData.password,
+                    host: crewMailerData.host,
+                    user: crewMailerData.email,
+                    password: crewMailerData.password,
                 });
 
                 try {

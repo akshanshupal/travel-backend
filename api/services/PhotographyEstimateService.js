@@ -10,6 +10,16 @@ const normalizePk = (value) => {
     return String(value);
 };
 
+const CREW_ROLES = ["photographer", "videographer", "drone", "gimbal"];
+
+const htmlToPlainText = (value) => String(value || "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+
 const normalizeItems = (items) =>
     (Array.isArray(items) ? items : [])
         .map((item) => {
@@ -223,87 +233,73 @@ module.exports = {
                 const email = String(bodyData.email || estimate.client?.email || "").trim();
                 if (!email) return reject({ statusCode: 400, error: { message: "Email is required" } });
 
-                const [mailerData] = await MailerService.find(ctx, { emailFunction: "sendPhotographyEstimateMail", status: true });
-                if (!mailerData) {
-                    return reject({ statusCode: 400, error: { message: "sendPhotographyEstimateMail mailer not configured. Add it in Settings -> Mailer." } });
-                }
-
-                const formatDate = (value) => {
-                    if (!value) return "N/A";
-                    const date = new Date(value);
-                    if (Number.isNaN(date.getTime())) return String(value);
-                    return `${String(date.getDate()).padStart(2, "0")}-${date.toLocaleString("en-US", { month: "short" })}-${date.getFullYear()}`;
-                };
-                const escapeHtml = (value) =>
-                    String(value || "")
-                        .replace(/&/g, "&amp;")
-                        .replace(/</g, "&lt;")
-                        .replace(/>/g, "&gt;");
-
-                const formatTiming = (item) => {
-                    const startTime = String(item?.startTime || item?.timing || "").trim();
-                    if (!startTime) return "N/A";
-                    if (!/^\d{2}:\d{2}$/.test(startTime)) return startTime;
-                    const [hours, minutes] = startTime.split(":").map(Number);
-                    const suffix = hours >= 12 ? "PM" : "AM";
-                    const displayHours = hours % 12 === 0 ? 12 : hours % 12;
-                    return `${displayHours}:${String(minutes).padStart(2, "0")} ${suffix}`;
-                };
 
                 const showBreakup = bodyData.hasOwnProperty("showBreakup") ? bodyData.showBreakup !== false : estimate.showBreakup !== false;
+                const L = PhotographyMailLayoutService;
+                const escapeHtml = L.escapeHtml;
+                const company = L.resolveCompany(ctx, await L.loadCompanyConfig(ctx));
+                const items = Array.isArray(estimate.items) ? estimate.items : [];
 
-                const eventRows = (Array.isArray(estimate.items) ? estimate.items : [])
-                    .map((item) => {
-                        const deliverables = (Array.isArray(item.deliverables) ? item.deliverables : [])
-                            .map((entry) => escapeHtml(entry))
-                            .join(", ");
-                        const requirements = item.requirements || {};
-                        const reqSummary = Object.keys(requirements)
-                            .filter((role) => Number(requirements[role]) > 0)
-                            .map((role) => `${role}: ${Number(requirements[role])}`)
-                            .join(", ");
-                        return `<tr>
-                            <td style="padding:8px;border:1px solid #ddd;">${escapeHtml(item.mainEventName)}</td>
-                            <td style="padding:8px;border:1px solid #ddd;">${escapeHtml(formatDate(item.eventDate))}</td>
-                            <td style="padding:8px;border:1px solid #ddd;">${escapeHtml(formatTiming(item))}</td>
-                            <td style="padding:8px;border:1px solid #ddd;">${deliverables || "-"}</td>
-                            <td style="padding:8px;border:1px solid #ddd;">${reqSummary || "-"}</td>
-                            ${showBreakup ? `<td style="padding:8px;border:1px solid #ddd;">&#8377;${Number(item.packageCost || 0).toFixed(2)}</td>` : ""}
-                        </tr>`;
-                    })
-                    .join("");
+                const columns = [
+                    { label: "Event" },
+                    { label: "Date" },
+                    { label: "Timing" },
+                    { label: "Deliverables" },
+                    { label: "Crew" },
+                    ...(showBreakup ? [{ label: "Cost", align: "right", bold: true }] : []),
+                ];
+                const eventRows = items.map((item) => {
+                    const requirements = item.requirements || {};
+                    const reqSummary = CREW_ROLES.filter((role) => Number(requirements[role]) > 0)
+                        .map((role) => `<span style="text-transform:capitalize;">${escapeHtml(role)}: ${Number(requirements[role])}</span>`)
+                        .join(", ");
+                    return [
+                        escapeHtml(item.mainEventName),
+                        L.formatDate(item.eventDate),
+                        L.formatTiming(item),
+                        (Array.isArray(item.deliverables) ? item.deliverables : []).map((entry) => escapeHtml(htmlToPlainText(entry))).join("<br/>") || "-",
+                        reqSummary || "-",
+                        ...(showBreakup ? [L.INR(item.packageCost)] : []),
+                    ];
+                });
 
-                const baseTotal = estimate.items.reduce((sum, item) => sum + Number(item.packageCost || 0), 0);
-                const subject = String(bodyData.subject || `Photography Estimate - ${estimate.estimateNumber}`);
-                const html = `
-                    <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;">
-                        <p>Dear ${escapeHtml(estimate.client?.name || "Customer")},</p>
-                        <p>Please find your photography estimate details below:</p>
-                        <table style="border-collapse:collapse;width:100%;margin:12px 0;">
-                            <tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">Estimate Number</td><td style="padding:6px 10px;border:1px solid #ddd;">${escapeHtml(estimate.estimateNumber)}</td></tr>
-                            <tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">Estimate Date</td><td style="padding:6px 10px;border:1px solid #ddd;">${escapeHtml(formatDate(estimate.estimateDate))}</td></tr>
-                            <tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">Valid Until</td><td style="padding:6px 10px;border:1px solid #ddd;">${escapeHtml(formatDate(estimate.validUntil))}</td></tr>
-                            ${showBreakup ? `<tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">Base Amount</td><td style="padding:6px 10px;border:1px solid #ddd;">&#8377;${baseTotal.toFixed(2)}</td></tr>
-                            <tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">GST</td><td style="padding:6px 10px;border:1px solid #ddd;">&#8377;${Number(estimate.gst || 0).toFixed(2)}</td></tr>` : ""}
-                            <tr><td style="padding:6px 10px;border:1px solid #ddd;font-weight:bold;">Total</td><td style="padding:6px 10px;border:1px solid #ddd;">&#8377;${Number(estimate.grandTotal || 0).toFixed(2)}</td></tr>
-                        </table>
-                        <table style="border-collapse:collapse;width:100%;margin:12px 0;">
-                            <thead>
-                                <tr style="background:#f2f2f2;">
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Event</th>
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Date</th>
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Timing</th>
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Deliverables</th>
-                                    <th style="padding:8px;border:1px solid #ddd;text-align:left;">Requirements</th>
-                                    ${showBreakup ? '<th style="padding:8px;border:1px solid #ddd;text-align:left;">Cost (INR)</th>' : ""}
-                                </tr>
-                            </thead>
-                            <tbody>${eventRows || `<tr><td colspan="${showBreakup ? 6 : 5}" style="padding:8px;border:1px solid #ddd;">No items</td></tr>`}</tbody>
-                        </table>
-                        <p>For any queries, feel free to reach out.</p>
-                        <p>Warm regards,<br/>Team</p>
-                    </div>`;
+                const baseTotal = items.reduce((sum, item) => sum + Number(item.packageCost || 0), 0);
+                const subject = String(bodyData.subject || `${estimate.estimateNumber} | Photography Estimate`);
+                const html = L.mailShell({
+                    company,
+                    title: "Estimate",
+                    kicker: "Photography Services",
+                    preheader: `Estimate ${estimate.estimateNumber} for ${estimate.client?.name || "you"}.`,
+                    body: `
+                        ${L.paragraph(`Dear ${escapeHtml(estimate.client?.name || "Customer")},`)}
+                        ${L.paragraph(`Thank you for your interest in our photography services. Please find your estimate <strong>${escapeHtml(estimate.estimateNumber)}</strong> below${showBreakup ? " with the per-event price breakup" : ""}.`)}
+                        ${L.infoGrid([
+                            ["Estimate No.", escapeHtml(estimate.estimateNumber)],
+                            ["Estimate Date", L.formatDate(estimate.estimateDate)],
+                            ["Valid Until", L.formatDate(estimate.validUntil)],
+                            ["Events", String(items.length)],
+                        ])}
+                        ${L.sectionTitle("Event Details", showBreakup ? "Per-event deliverables, crew and cost." : "Per-event deliverables and crew.")}
+                        ${L.dataTable(columns, eventRows, "No items")}
+                        ${L.sectionTitle("Pricing")}
+                        ${L.totalsTable([
+                            ...(showBreakup ? [["Base Amount", L.INR(baseTotal)], ["GST", L.INR(estimate.gst)]] : []),
+                            ["Grand Total", L.INR(estimate.grandTotal), true],
+                        ])}
+                        <div style="margin-top:12px;padding:12px 14px;border-radius:8px;background:#f9fafb;border:1px solid #e5e7eb;font-size:12px;line-height:17px;color:#6b7280;">
+                            ${showBreakup ? "Prices shown are in INR and inclusive of GST as listed above." : "This estimate is a collective price for all events. Contact us for a per-event breakup."}
+                        </div>
+                        <div style="margin-top:24px;padding-top:16px;border-top:1px solid #e5e7eb;">
+                            ${L.paragraph("To confirm, simply reply to this e-mail and we will convert this estimate into a booking.", { muted: true })}
+                            ${L.paragraph(`Warm regards,<br/><strong>${escapeHtml(company.name)}</strong> team`, { muted: true })}
+                        </div>
+                    `,
+                });
 
+                const [mailerData] = bodyData.showPreview === true || bodyData.showPreview === "true" ? [null] : await MailerService.find(ctx, { emailFunction: "sendPhotographyEstimateMail", status: true });
+                if (!bodyData.showPreview && !mailerData) {
+                    return reject({ statusCode: 400, error: { message: "sendPhotographyEstimateMail mailer not configured. Add it in Settings -> Mailer." } });
+                }
                 if (bodyData.showPreview === true || bodyData.showPreview === "true") {
                     return resolve({ data: { preview: true, subject, html, email } });
                 }

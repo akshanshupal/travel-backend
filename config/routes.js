@@ -397,6 +397,7 @@ module.exports.routes = {
   'POST /api/photography-payment': 'PhotographyPaymentController.create',
   'GET /api/photography-payment': 'PhotographyPaymentController.find',
   'GET /api/photography-payment/receipt/:id': 'PhotographyPaymentController.getReceipt',
+  'POST /api/photography-payment/send-receiptMail/:id': 'PhotographyPaymentController.sendReceiptMail',
   'GET /api/photography-payment/:id': 'PhotographyPaymentController.findOne',
   'PUT /api/photography-payment/:id': 'PhotographyPaymentController.updateOne',
   'DELETE /api/photography-payment/:id': 'PhotographyPaymentController.deleteOne',
@@ -409,6 +410,17 @@ module.exports.routes = {
   'GET /api/photography-crew': 'PhotographyCrewController.find',
   'GET /api/photography-crew/:id': 'PhotographyCrewController.findOne',
   'PUT /api/photography-crew/:id': 'PhotographyCrewController.updateOne',
+  'POST /api/photography-inventory': 'PhotographyInventoryController.createItem',
+  'GET /api/photography-inventory': 'PhotographyInventoryController.findItems',
+  'GET /api/photography-inventory/assignments': 'PhotographyInventoryController.findAssignments',
+  'POST /api/photography-inventory/assign': 'PhotographyInventoryController.assign',
+  'POST /api/photography-inventory/receive-all': 'PhotographyInventoryController.receiveEvent',
+  'DELETE /api/photography-inventory/assignment/:id': 'PhotographyInventoryController.cancelAssignment',
+  'GET /api/photography-inventory/:id': 'PhotographyInventoryController.findItem',
+  'PUT /api/photography-inventory/:id': 'PhotographyInventoryController.updateItem',
+  'DELETE /api/photography-inventory/:id': 'PhotographyInventoryController.deleteItem',
+  'POST /api/photography-inventory/:id/receive': 'PhotographyInventoryController.receive',
+  'POST /api/photography-inventory/:id/repair': 'PhotographyInventoryController.markRepaired',
 
   /***************************************************************************
   *                                                                          *

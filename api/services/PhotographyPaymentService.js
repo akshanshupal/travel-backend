@@ -256,4 +256,102 @@ module.exports = {
             }
         });
     },
+
+    sendReceiptMail: function (ctx, id, bodyData = {}) {
+        return new Promise(async (resolve, reject) => {
+            try {
+                const { data: payment } = await this.findOne(ctx, id);
+                const booking = payment.photographyBooking;
+
+                const email = String(bodyData.email || payment.client?.email || "").trim();
+                if (!email) return reject({ statusCode: 400, error: { message: "Email is required" } });
+
+
+                const L = PhotographyMailLayoutService;
+                const escapeHtml = L.escapeHtml;
+                const company = L.resolveCompany(ctx, await L.loadCompanyConfig(ctx));
+                const paidSoFar = Math.max(0, toNumber(booking?.totalAmount) - toNumber(booking?.pendingAmount));
+                const balance = toNumber(booking?.pendingAmount);
+
+                const subject = String(bodyData.subject || `Payment Receipt ${payment.receiptNo || ""} - ${booking?.bookingNumber || ""}`.trim());
+                const html = L.mailShell({
+                    company,
+                    title: "Payment Receipt",
+                    kicker: "Photography Services",
+                    preheader: `We have received ${L.INR(payment.amount)} against booking ${booking?.bookingNumber || ""}.`,
+                    body: `
+                        ${L.paragraph(`Dear ${escapeHtml(payment.client?.name || "Customer")},`)}
+                        ${L.paragraph(`Thank you! We have received your payment of <strong>${L.INR(payment.amount)}</strong> against booking <strong>${escapeHtml(booking?.bookingNumber || "-")}</strong>. Your receipt details are below.`)}
+                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:16px 0;">
+                            <tr>
+                                <td style="background-color:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:16px 18px;">
+                                    <div style="font-size:11px;line-height:15px;color:#047857;text-transform:uppercase;letter-spacing:0.08em;font-weight:700;">Amount Received</div>
+                                    <div style="font-size:28px;line-height:34px;font-weight:800;color:#065f46;">${L.INR(payment.amount)}</div>
+                                    <div style="font-size:12px;line-height:17px;color:#047857;margin-top:2px;">on ${L.formatDateTime(payment.paymentDate)}</div>
+                                </td>
+                            </tr>
+                        </table>
+                        ${L.infoGrid([
+                            ["Receipt No.", `<strong>${escapeHtml(payment.receiptNo || "-")}</strong>`],
+                            ["Payment Date", L.formatDateTime(payment.paymentDate)],
+                            ["Booking No.", escapeHtml(booking?.bookingNumber || "-")],
+                            ["Payment Mode", escapeHtml(payment.paymentStore?.title || "N/A")],
+                            ["Received From", escapeHtml(payment.client?.name || "-")],
+                            ["Recorded By", escapeHtml(payment.agent?.name || "-")],
+                        ])}
+                        ${L.sectionTitle("Booking Payment Summary")}
+                        ${L.totalsTable([
+                            ["Total Amount", L.INR(booking?.totalAmount)],
+                            ["Paid Till Date", L.INR(paidSoFar)],
+                            ["Balance Due", L.INR(balance), balance > 0],
+                        ])}
+                        ${balance > 0 ? `<div style="display:inline-block;margin-top:8px;padding:8px 14px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;font-size:12px;color:#9a3412;font-weight:600;">Balance of ${L.INR(balance)} is due</div>` : `<div style="display:inline-block;margin-top:8px;padding:8px 14px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:12px;color:#065f46;font-weight:600;">Booking fully paid — thank you!</div>`}
+                        ${payment.remarks ? `<div style="margin-top:16px;font-size:12px;color:#6b7280;">Remarks: ${escapeHtml(payment.remarks)}</div>` : ""}
+                        <div style="margin-top:24px;padding-top:16px;border-top:1px solid #e5e7eb;">
+                            ${L.paragraph("This e-mail is your payment receipt. Please keep it for your records.", { muted: true })}
+                            ${L.paragraph(`Warm regards,<br/><strong>${escapeHtml(company.name)}</strong> team`, { muted: true })}
+                        </div>
+                    `,
+                });
+
+                const [mailerData] = bodyData.showPreview === true || bodyData.showPreview === "true" ? [null] : await MailerService.find(ctx, { emailFunction: "sendPhotographyReceiptMail", status: true });
+                if (!bodyData.showPreview && !mailerData) {
+                    return reject({ statusCode: 400, error: { message: "sendPhotographyReceiptMail mailer not configured. Add it in Settings -> Mailer." } });
+                }
+                if (bodyData.showPreview === true || bodyData.showPreview === "true") {
+                    return resolve({ data: { preview: true, subject, html, email } });
+                }
+
+                const { data: mailResult } = await EmailService.sendEmail(ctx, {
+                    email,
+                    subject,
+                    html,
+                    host: mailerData.host,
+                    user: mailerData.email,
+                    password: mailerData.password,
+                });
+
+                try {
+                    await Sendmail.create({
+                        title: subject,
+                        status: true,
+                        company: normalizePk(ctx?.session?.activeCompany?.id || ctx?.session?.activeCompany?._id),
+                        email,
+                        subject,
+                        html,
+                        emailFunction: "sendPhotographyReceiptMail",
+                        primaryModel: "photographypayment",
+                        modelId: String(payment.id),
+                        sendBy: normalizePk(ctx?.session?.user?.id || ctx?.session?.user?._id),
+                    });
+                } catch (logError) {
+                    sails.log.error("Failed to log photography receipt mail", logError);
+                }
+
+                return resolve({ data: { message: mailResult?.message || "Email sent successfully!", email } });
+            } catch (error) {
+                return reject(error?.statusCode ? error : { statusCode: 500, error });
+            }
+        });
+    },
 };

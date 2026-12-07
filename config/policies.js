@@ -106,6 +106,9 @@ module.exports.policies = {
   PhotographyCrewController: {
     '*': ['isAuthenticated']
   },
+  PhotographyInventoryController: {
+    '*': ['isAuthenticated']
+  },
   DialController: {
     '*': ['isAuthenticated']
   },
