@@ -28,9 +28,32 @@ module.exports.security = {
   *                                                                          *
   ***************************************************************************/
 
+  /**
+   * CORS
+   *
+   * Auth uses a `token` header (not cookies), so allowCredentials stays false.
+   * Origins are limited to the known app hosts instead of `*`. Override with a
+   * comma-separated CORS_ORIGINS env var when deploying to another domain.
+   */
   cors: {
     allRoutes: true,
-    allowOrigins: '*',
+    allowOrigins: (() => {
+      const fromEnv = String(process.env.CORS_ORIGINS || "")
+        .split(",")
+        .map((origin) => origin.trim())
+        .filter(Boolean);
+      if (fromEnv.length) return fromEnv;
+
+      const production = ["https://admin.urbanyatras.in", "https://tripzipper.hospitalitygroup.in"];
+      // Local dev servers are only allowed outside production.
+      const development = [
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
+      ];
+      return process.env.NODE_ENV === "production" ? production : [...production, ...development];
+    })(),
     allowRequestHeaders: 'content-type,token,session,center,apihost,origin',
     allowCredentials: false
   },

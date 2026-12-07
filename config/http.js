@@ -45,7 +45,6 @@ module.exports.http = {
     ],
 
     parseCompany: async function (req, res, next) {
-      console.log('new req', req.url);
       if (req && req.method === 'POST' && (req.url === '/api/enquiry' || (req.url && req.url.startsWith('/api/enquiry/')))) {
           if(!req.session) {
                 req.session = {};
@@ -84,7 +83,6 @@ module.exports.http = {
               url = new URL(req.headers.origin);
           }
           const hostname = url.hostname;
-          console.log('hostname', hostname);
            var hostCompany
           try {
             hostCompany = await sails.redis.hgetall('host:' + hostname + ':company');
@@ -125,7 +123,7 @@ module.exports.http = {
               try {
                   await sails.redis.hset('host:' + hostname + ':company', cacheConf);
               } catch (error) {
-                  console.log(error);
+                  sails.log.error("Company config cache write failed:", error);
                   return res.status(403).send(error);
               }
               if(!req.session) {
