@@ -396,6 +396,9 @@ module.exports.routes = {
   'PUT /api/photography-booking/:id': 'PhotographyBookingController.updateOne',
   'POST /api/photography-payment': 'PhotographyPaymentController.create',
   'GET /api/photography-payment': 'PhotographyPaymentController.find',
+  // Distinct path (not under /photography-payment/:id) to avoid the :id route shadowing it.
+  'GET /api/photography-payment-profit': 'PhotographyPaymentController.profitSummary',
+  'GET /api/photography-dashboard': 'PhotographyDashboardController.summary',
   'GET /api/photography-payment/receipt/:id': 'PhotographyPaymentController.getReceipt',
   'POST /api/photography-payment/send-receiptMail/:id': 'PhotographyPaymentController.sendReceiptMail',
   'GET /api/photography-payment/:id': 'PhotographyPaymentController.findOne',
