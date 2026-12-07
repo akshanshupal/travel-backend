@@ -10,7 +10,10 @@ const normalizePk = (value) => {
     return String(value);
 };
 
-const CREW_ROLES = ["photographer", "videographer", "drone", "gimbal"];
+// People-fillable roles shown in the Crew column.
+const CREW_ROLES = ["photographer", "videographer"];
+// Equipment add-ons: quantity matters, but any photographer/videographer can operate them.
+const EQUIPMENT_ADDONS = ["drone", "gimbal"];
 
 const htmlToPlainText = (value) => String(value || "")
     .replace(/<style[\s\S]*?<\/style>/gi, "")
@@ -237,7 +240,8 @@ module.exports = {
                 const showBreakup = bodyData.hasOwnProperty("showBreakup") ? bodyData.showBreakup !== false : estimate.showBreakup !== false;
                 const L = PhotographyMailLayoutService;
                 const escapeHtml = L.escapeHtml;
-                const company = L.resolveCompany(ctx, await L.loadCompanyConfig(ctx));
+                // Photography brand details (More → Company Info), falling back to company config.
+                const company = await L.resolvePhotographyCompany(ctx);
                 const items = Array.isArray(estimate.items) ? estimate.items : [];
 
                 const columns = [
@@ -246,19 +250,25 @@ module.exports = {
                     { label: "Timing" },
                     { label: "Deliverables" },
                     { label: "Crew" },
+                    { label: "Add-ons" },
                     ...(showBreakup ? [{ label: "Cost", align: "right", bold: true }] : []),
                 ];
+                const summarizeKeys = (keys, requirements) =>
+                    keys
+                        .filter((key) => Number(requirements[key]) > 0)
+                        .map((key) => `<span style="text-transform:capitalize;">${escapeHtml(key)}: ${Number(requirements[key])}</span>`)
+                        .join(", ");
                 const eventRows = items.map((item) => {
                     const requirements = item.requirements || {};
-                    const reqSummary = CREW_ROLES.filter((role) => Number(requirements[role]) > 0)
-                        .map((role) => `<span style="text-transform:capitalize;">${escapeHtml(role)}: ${Number(requirements[role])}</span>`)
-                        .join(", ");
+                    const crewSummary = summarizeKeys(CREW_ROLES, requirements);
+                    const addonSummary = summarizeKeys(EQUIPMENT_ADDONS, requirements);
                     return [
                         escapeHtml(item.mainEventName),
                         L.formatDate(item.eventDate),
                         L.formatTiming(item),
                         (Array.isArray(item.deliverables) ? item.deliverables : []).map((entry) => escapeHtml(htmlToPlainText(entry))).join("<br/>") || "-",
-                        reqSummary || "-",
+                        crewSummary || "-",
+                        addonSummary || "-",
                         ...(showBreakup ? [L.INR(item.packageCost)] : []),
                     ];
                 });

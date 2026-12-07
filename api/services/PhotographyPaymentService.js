@@ -269,7 +269,8 @@ module.exports = {
 
                 const L = PhotographyMailLayoutService;
                 const escapeHtml = L.escapeHtml;
-                const company = L.resolveCompany(ctx, await L.loadCompanyConfig(ctx));
+                // Photography brand details (More → Company Info), falling back to company config.
+                const company = await L.resolvePhotographyCompany(ctx);
                 const paidSoFar = Math.max(0, toNumber(booking?.totalAmount) - toNumber(booking?.pendingAmount));
                 const balance = toNumber(booking?.pendingAmount);
 

@@ -21,7 +21,7 @@ const resolvePaymentStatus = (pendingAmount) => {
     return "pending";
 };
 
-const createTokenPaymentForBooking = async (ctx, booking) => {
+const createTokenPaymentForBooking = async (ctx, booking, paymentStore = null) => {
     const tokenAmount = toNumber(booking?.tokenAmount);
     if (tokenAmount <= 0) return null;
     const company = normalizePk(booking?.company || ctx?.session?.activeCompany?.id || ctx?.session?.activeCompany?._id);
@@ -32,7 +32,8 @@ const createTokenPaymentForBooking = async (ctx, booking) => {
     const prefix = String(ctx?.session?.activeCompany?.paymentReceiptPrefix || "TZ");
     const receiptNo = `${prefix}PH${String(receiptSeq).padStart(6, "0")}`;
 
-    return await PhotographyPayment.create({
+    const store = normalizePk(paymentStore);
+    const payment = {
         photographyBooking: normalizePk(booking.id),
         client: normalizePk(booking.client),
         agent: normalizePk(booking.agent),
@@ -41,16 +42,26 @@ const createTokenPaymentForBooking = async (ctx, booking) => {
         paymentDate: new Date(),
         remarks: "Token amount at booking creation",
         receiptNo,
-    }).fetch();
+    };
+    // Map the token payment to the selected payment mode, when one was chosen.
+    if (store) payment.paymentStore = store;
+
+    return await PhotographyPayment.create(payment).fetch();
 };
 
-const CREW_ROLES = ["photographer", "videographer", "drone", "gimbal"];
+// Only people-fillable roles. Drone and gimbal are equipment add-ons: they carry a
+// required count but an operator is any photographer/videographer, so they never get
+// their own assignment row.
+const CREW_ROLES = ["photographer", "videographer"];
+
+// Requirement keys — crew roles plus equipment add-ons whose quantity matters.
+const REQUIREMENT_KEYS = ["photographer", "videographer", "drone", "gimbal"];
 
 const normalizeRequirements = (requirements) => {
     const source = requirements && typeof requirements === "object" ? requirements : {};
     const result = {};
-    for (const role of CREW_ROLES) {
-        result[role] = Math.max(0, toNumber(source[role]));
+    for (const key of REQUIREMENT_KEYS) {
+        result[key] = Math.max(0, toNumber(source[key]));
     }
     return result;
 };
@@ -296,6 +307,9 @@ module.exports = {
             const payloadItems = normalizeItems(payload.items);
             if (!payload.event.length && payloadItems.length) payload.event = itemsToEvents(payloadItems);
             delete payload.items;
+            // Payment mode for the token payment — not a booking attribute, so keep it aside.
+            const tokenPaymentStore = normalizePk(payload.paymentStore);
+            delete payload.paymentStore;
             payload.amount = toNumber(payload.amount);
             payload.gst = toNumber(payload.gst);
             payload.totalAmount = toNumber(payload.totalAmount, payload.amount + payload.gst);
@@ -313,7 +327,7 @@ module.exports = {
                 const seq = await sails.redis.incr("photography:booking:number:seq");
                 payload.bookingNumber = payload.bookingNumber || `PBK_${String(seq).padStart(6, "0")}`;
                 const created = await PhotographyBooking.create(payload).fetch();
-                await createTokenPaymentForBooking(ctx, created);
+                await createTokenPaymentForBooking(ctx, created, tokenPaymentStore);
                 return resolve({ data: created });
             } catch (error) {
                 return reject({ statusCode: 500, error });
@@ -374,6 +388,7 @@ module.exports = {
                     gst,
                     totalAmount,
                     tokenAmount,
+                    paymentStore: normalizePk(data.paymentStore),
                     pendingAmount: totalAmount - tokenAmount,
                     paymentStatus: resolvePaymentStatus(totalAmount - tokenAmount),
                 };
@@ -478,6 +493,8 @@ module.exports = {
                             clientName: String(booking.client?.name || ""),
                             clientPhone: String(booking.client?.phone || ""),
                             clientWhatsapp: String(booking.client?.whatsappNumber || ""),
+                            // Needed to match inventory assignments, which are keyed by event id.
+                            eventId: String(event.id || ""),
                             eventTitle: String(event.title || ""),
                             eventDate: String(event.eventDate || ""),
                             dateKey: dateKey(eventDate),
@@ -570,7 +587,8 @@ module.exports = {
                 const L = PhotographyMailLayoutService;
                 const escapeHtml = L.escapeHtml;
                 const escapeHtmlCrew = L.escapeHtml;
-                const company = L.resolveCompany(ctx, await L.loadCompanyConfig(ctx));
+                // Photography brand details (More → Company Info), falling back to company config.
+                const company = await L.resolvePhotographyCompany(ctx);
                 const events = Array.isArray(booking.event) ? booking.event : [];
                 const totalAmount = toNumber(booking.totalAmount);
                 const paidAmount = Math.max(totalAmount - toNumber(booking.pendingAmount), 0);
@@ -707,7 +725,8 @@ module.exports = {
                 const L = PhotographyMailLayoutService;
                 const escapeHtml = L.escapeHtml;
                 const escapeHtmlCrew = L.escapeHtml;
-                const company = L.resolveCompany(ctx, await L.loadCompanyConfig(ctx));
+                // Photography brand details (More → Company Info), falling back to company config.
+                const company = await L.resolvePhotographyCompany(ctx);
 
                 const assignments = [];
                 for (const event of Array.isArray(booking.event) ? booking.event : []) {

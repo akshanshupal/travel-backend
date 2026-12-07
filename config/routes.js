@@ -406,6 +406,8 @@ module.exports.routes = {
   'GET /api/photography-deliverable/:id': 'PhotographyDeliverableController.findOne',
   'PUT /api/photography-deliverable/:id': 'PhotographyDeliverableController.updateOne',
   'DELETE /api/photography-deliverable/:id': 'PhotographyDeliverableController.deleteOne',
+  'GET /api/photography-company-info': 'PhotographyCompanyInfoController.get',
+  'POST /api/photography-company-info': 'PhotographyCompanyInfoController.upsert',
   'POST /api/photography-crew': 'PhotographyCrewController.create',
   'GET /api/photography-crew': 'PhotographyCrewController.find',
   'GET /api/photography-crew/:id': 'PhotographyCrewController.findOne',

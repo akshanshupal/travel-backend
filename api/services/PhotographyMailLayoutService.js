@@ -81,6 +81,9 @@ const resolveCompany = (ctx, companyConfig) => {
     };
 };
 
+/**
+ * Global company config — the fallback when no photography details are saved.
+ */
 const loadCompanyConfig = async (ctx) => {
     try {
         const [companyConfig] = await CompanyconfigService.find(ctx, {}, { populate: ["company"], pagination: { limit: 1 }, select: ["company", "address", "logo", "email", "phone", "website"] });
@@ -89,6 +92,55 @@ const loadCompanyConfig = async (ctx) => {
         sails.log.warn("Photography mail: company config unavailable", error);
         return {};
     }
+};
+
+/**
+ * Photography brand details, edited under Photography → More → Company Info.
+ * Kept separate from the global company config so photography mail can carry its
+ * own name, GST, logo, address and location.
+ */
+const loadPhotographyCompanyInfo = async (ctx) => {
+    try {
+        const company = ctx?.session?.activeCompany?.id;
+        if (!company) return null;
+        const record = await PhotographyCompanyInfo.findOne({ where: { company, isDeleted: { "!=": true } } });
+        return record || null;
+    } catch (error) {
+        sails.log.warn("Photography mail: photography company info unavailable", error);
+        return null;
+    }
+};
+
+/** Photography's own brand name — never the travel brand. */
+const PHOTOGRAPHY_BRAND_NAME = "Capturing Moments";
+
+/**
+ * Company block for photography mail.
+ *
+ * Photography-specific details win where they are filled in. The name falls back to
+ * "Capturing Moments" (not the travel brand), so photography mail never presents
+ * itself as Urban Yatras.
+ */
+const resolvePhotographyCompany = async (ctx) => {
+    const [globalConfig, photography] = await Promise.all([loadCompanyConfig(ctx), loadPhotographyCompanyInfo(ctx)]);
+    const base = resolveCompany(ctx, globalConfig);
+    const info = photography || {};
+    const pick = (value, fallback) => {
+        const text = String(value ?? "").trim();
+        return text || fallback;
+    };
+    return {
+        ...base,
+        name: pick(info.name, PHOTOGRAPHY_BRAND_NAME),
+        logo: pick(info.logo, base.logo),
+        favicon: pick(info.favicon, ""),
+        address: pick(info.address, base.address),
+        location: pick(info.location, ""),
+        gst: pick(info.gst, ""),
+        email: base.email,
+        phone: base.phone,
+        website: base.website,
+    };
 };
 
 const cell = (label, value, opts = {}) =>
@@ -189,8 +241,13 @@ const footerLine = (company) =>
 
 const paragraph = (text, opts = {}) => `<p style="margin:0 0 12px 0;font-size:14px;line-height:21px;color:${opts.muted ? "#6b7280" : "#374151"};">${escapeHtml(text)}</p>`;
 
+/** Brand logo shown at the top of every photography e-mail. */
+const PHOTOGRAPHY_LOGO_URL = "https://travelimg.b-cdn.net/urbanYatras/Capturing_Logo.png";
+
 const mailShell = ({ company, title, kicker, preheader = "", body }) => {
     const year = new Date().getFullYear();
+    // Prefer a configured company logo, otherwise use the photography brand mark.
+    const logoUrl = company.logo || PHOTOGRAPHY_LOGO_URL;
     return `<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
 <head>
@@ -212,6 +269,7 @@ const mailShell = ({ company, title, kicker, preheader = "", body }) => {
                             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                                 <tr>
                                     <td align="left" style="padding:0;">
+                                        <img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(company.name)}" width="132" style="display:block;width:132px;max-width:132px;height:auto;border:0;outline:none;text-decoration:none;margin:0 0 10px 0;" />
                                         <div style="font-size:22px;line-height:26px;font-weight:800;color:#ffffff;letter-spacing:-0.01em;">${escapeHtml(company.name)}</div>
                                         ${kicker ? `<div style="font-size:11px;line-height:16px;color:#9ca3af;text-transform:uppercase;letter-spacing:0.12em;margin-top:4px;">${escapeHtml(kicker)}</div>` : ""}
                                     </td>
@@ -253,6 +311,7 @@ module.exports = {
     formatTiming,
     durationLabel,
     resolveCompany,
+    resolvePhotographyCompany,
     loadCompanyConfig,
     infoGrid,
     keyValueTable,

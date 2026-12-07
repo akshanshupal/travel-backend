@@ -98,9 +98,15 @@ module.exports.policies = {
     '*': ['isAuthenticated']
   },
   PhotographyPaymentController: {
-    '*': ['isAuthenticated']
+    // Receipts are opened by clients from a shared link — a public page that sends
+    // no token. Mirrors PaymentsController.getReceipt. Everything else stays guarded.
+    '*': ['isAuthenticated'],
+    getReceipt: true
   },
   PhotographyDeliverableController: {
+    '*': ['isAuthenticated']
+  },
+  PhotographyCompanyInfoController: {
     '*': ['isAuthenticated']
   },
   PhotographyCrewController: {
