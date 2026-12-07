@@ -24,15 +24,17 @@ module.exports.policies = {
   '*': ['isAuthenticated', 'hasPermission'],
 
   AuthController: {
-    signin: true,
+    // Throttle credential guessing on the login endpoint.
+    signin: 'rateLimitSignin',
     signout: true,
     refreshToken: true,
     health: true,
     getApiVersion: true,
   },
   OtpAuthController: {
-    requestOtp: true,
-    verifyOtp: true,
+    // OTP is both a cost vector (SMS) and a short-code guessing surface.
+    requestOtp: 'rateLimitOtpRequest',
+    verifyOtp: 'rateLimitOtpVerify',
   },
 
   CompanyController: {
@@ -107,6 +109,9 @@ module.exports.policies = {
     '*': ['isAuthenticated']
   },
   PhotographyCompanyInfoController: {
+    '*': ['isAuthenticated']
+  },
+  PhotographyDashboardController: {
     '*': ['isAuthenticated']
   },
   PhotographyCrewController: {
