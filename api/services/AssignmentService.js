@@ -251,7 +251,7 @@ module.exports = {
             }
             let records;
             try {
-                records = await Assignment.find(qryObj);;
+                records = await Assignment.find(qryObj).meta({makeLikeModifierCaseInsensitive: true});
             } catch (error) {
                 return reject({ statusCode: 500, error: error });
             }
@@ -314,7 +314,7 @@ module.exports = {
             if (params.totalCount) {
                 let totalRecords;
                 try {
-                    totalRecords = await Assignment.count(filter)
+                    totalRecords = await Assignment.count(filter).meta({makeLikeModifierCaseInsensitive: true})
                 } catch (error) {
                     return reject({ statusCode: 500, error: error });
                 }
